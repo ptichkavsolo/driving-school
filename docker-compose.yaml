@@ -1,0 +1,138 @@
+# Запуск всего проекта одной командой:  docker compose up --build
+# Остановка:                             docker compose down
+# Остановка с удалением данных базы:     docker compose down -v
+#
+# Значения вида ${POSTGRES_PASSWORD:-postgres} берутся из файла .env,
+# а если его нет, используется значение после ":-".
+
+name: driving-school
+
+services:
+  # ---------- Инфраструктура ----------
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-driving_school}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      # SQL-файлы из migrations выполняются при первом запуске с пустой базой.
+      - ./migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Kafka в режиме KRaft: один контейнер, ZooKeeper не нужен.
+  # Сервисы подключаются к kafka:9094, адрес localhost:9092 работает внутри контейнера kafka.
+  kafka:
+    image: apache/kafka:3.9.0
+    environment:
+      CLUSTER_ID: 5L6g3nShT-eMCtK--X86sw
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT_HOST://:9092,PLAINTEXT_DOCKER://:9094,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT_HOST://localhost:9092,PLAINTEXT_DOCKER://kafka:9094
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT,PLAINTEXT_DOCKER:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT_DOCKER
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 15
+      start_period: 20s
+
+  # ---------- Микросервисы на Go ----------
+
+  user-service:
+    build:
+      context: .
+      args:
+        SERVICE: user-service
+    environment:
+      GRPC_PORT: "50051"
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-driving_school}?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: on-failure
+
+  car-service:
+    build:
+      context: .
+      args:
+        SERVICE: car-service
+    environment:
+      GRPC_PORT: "50052"
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-driving_school}?sslmode=disable
+      KAFKA_BROKERS: kafka:9094
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    restart: on-failure
+
+  lesson-service:
+    build:
+      context: .
+      args:
+        SERVICE: lesson-service
+    environment:
+      GRPC_PORT: "50053"
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-driving_school}?sslmode=disable
+      REDIS_ADDR: redis:6379
+      KAFKA_BROKERS: kafka:9094
+      USER_SERVICE_ADDR: user-service:50051
+      CAR_SERVICE_ADDR: car-service:50052
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      user-service:
+        condition: service_started
+      car-service:
+        condition: service_started
+    restart: on-failure
+
+  api-gateway:
+    build:
+      context: .
+      args:
+        SERVICE: api-gateway
+    environment:
+      HTTP_PORT: "8080"
+      USER_SERVICE_ADDR: user-service:50051
+      CAR_SERVICE_ADDR: car-service:50052
+      LESSON_SERVICE_ADDR: lesson-service:50053
+    ports:
+      # Единственный порт, открытый на компьютере: REST API и Swagger UI.
+      - "${GATEWAY_PORT:-8080}:8080"
+    depends_on:
+      - user-service
+      - car-service
+      - lesson-service
+    restart: on-failure
+
+volumes:
+  postgres_data:

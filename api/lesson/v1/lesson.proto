@@ -1,0 +1,128 @@
+syntax = "proto3";
+
+package lesson.v1;
+
+option go_package = "driving-school/internal/pb/lesson/v1;lessonv1";
+
+import "google/api/annotations.proto";
+
+// LessonService — основной сервис: занятия, запись учеников и расписание.
+// Время передаётся строкой в формате RFC 3339, например 2026-12-15T10:00:00+03:00.
+service LessonService {
+  // Создать занятие. Перед созданием lesson-service по gRPC проверяет
+  // инструктора и ученика в user-service и автомобиль в car-service.
+  rpc CreateLesson(CreateLessonRequest) returns (Lesson) {
+    option (google.api.http) = {
+      post: "/api/v1/lessons"
+      body: "*"
+    };
+  }
+
+  // Список всех занятий.
+  rpc ListLessons(ListLessonsRequest) returns (ListLessonsResponse) {
+    option (google.api.http) = {
+      get: "/api/v1/lessons"
+    };
+  }
+
+  // Занятие по ID.
+  rpc GetLesson(GetLessonRequest) returns (Lesson) {
+    option (google.api.http) = {
+      get: "/api/v1/lessons/{id}"
+    };
+  }
+
+  // Записать ученика на свободное занятие.
+  rpc EnrollStudent(EnrollStudentRequest) returns (Lesson) {
+    option (google.api.http) = {
+      post: "/api/v1/lessons/{id}/enroll"
+      body: "*"
+    };
+  }
+
+  // Отменить занятие. В Kafka уходит событие LessonCancelled.
+  rpc CancelLesson(CancelLessonRequest) returns (Lesson) {
+    option (google.api.http) = {
+      post: "/api/v1/lessons/{id}/cancel"
+      body: "*"
+    };
+  }
+
+  // Изменить статус: completed (проведено) или cancelled (отменено).
+  rpc UpdateLessonStatus(UpdateLessonStatusRequest) returns (Lesson) {
+    option (google.api.http) = {
+      patch: "/api/v1/lessons/{id}/status"
+      body: "*"
+    };
+  }
+
+  // Расписание ученика или инструктора: будущие запланированные занятия.
+  // Ответ кэшируется в Redis, поле from_cache показывает, откуда он взят.
+  rpc GetSchedule(GetScheduleRequest) returns (GetScheduleResponse) {
+    option (google.api.http) = {
+      get: "/api/v1/schedule/{user_id}"
+    };
+  }
+}
+
+message Lesson {
+  int32 id = 1;
+  // 0, если ученик ещё не записан
+  int32 student_id = 2;
+  int32 instructor_id = 3;
+  int32 car_id = 4;
+  string start_time = 5;
+  string end_time = 6;
+  // planned, completed или cancelled
+  string status = 7;
+  string cancel_reason = 8;
+  string created_at = 9;
+}
+
+message CreateLessonRequest {
+  // Можно не указывать (0): тогда ученик запишется позже через EnrollStudent.
+  int32 student_id = 1;
+  int32 instructor_id = 2;
+  int32 car_id = 3;
+  // Например 2026-12-15T10:00:00+03:00
+  string start_time = 4;
+  // Например 2026-12-15T11:30:00+03:00
+  string end_time = 5;
+}
+
+message ListLessonsRequest {}
+
+message ListLessonsResponse {
+  repeated Lesson lessons = 1;
+}
+
+message GetLessonRequest {
+  int32 id = 1;
+}
+
+message EnrollStudentRequest {
+  int32 id = 1;
+  int32 student_id = 2;
+}
+
+message CancelLessonRequest {
+  int32 id = 1;
+  // Причина отмены. Если пусто, будет «отменено вручную».
+  string reason = 2;
+}
+
+message UpdateLessonStatusRequest {
+  int32 id = 1;
+  // completed или cancelled
+  string status = 2;
+}
+
+message GetScheduleRequest {
+  int32 user_id = 1;
+}
+
+message GetScheduleResponse {
+  repeated Lesson lessons = 1;
+  // true, если ответ взят из кэша Redis
+  bool from_cache = 2;
+}

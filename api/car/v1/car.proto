@@ -1,0 +1,114 @@
+syntax = "proto3";
+
+package car.v1;
+
+option go_package = "driving-school/internal/pb/car/v1;carv1";
+
+import "google/api/annotations.proto";
+
+// CarService хранит автомобили автошколы и их статус.
+service CarService {
+  // Добавить автомобиль. Новый автомобиль получает статус available.
+  rpc CreateCar(CreateCarRequest) returns (Car) {
+    option (google.api.http) = {
+      post: "/api/v1/cars"
+      body: "*"
+    };
+  }
+
+  // Список автомобилей.
+  rpc ListCars(ListCarsRequest) returns (ListCarsResponse) {
+    option (google.api.http) = {
+      get: "/api/v1/cars"
+    };
+  }
+
+  // Автомобиль по ID.
+  rpc GetCar(GetCarRequest) returns (Car) {
+    option (google.api.http) = {
+      get: "/api/v1/cars/{id}"
+    };
+  }
+
+  // Изменить марку, модель и госномер.
+  rpc UpdateCar(UpdateCarRequest) returns (Car) {
+    option (google.api.http) = {
+      put: "/api/v1/cars/{id}"
+      body: "*"
+    };
+  }
+
+  // Изменить статус: available или unavailable.
+  // При переходе в unavailable car-service отправляет в Kafka событие CarUnavailable.
+  rpc UpdateCarStatus(UpdateCarStatusRequest) returns (Car) {
+    option (google.api.http) = {
+      patch: "/api/v1/cars/{id}/status"
+      body: "*"
+    };
+  }
+
+  // Удалить автомобиль.
+  rpc DeleteCar(DeleteCarRequest) returns (DeleteCarResponse) {
+    option (google.api.http) = {
+      delete: "/api/v1/cars/{id}"
+    };
+  }
+
+  // Проверить, можно ли поставить автомобиль на занятие.
+  // У метода нет REST-адреса: его вызывает только lesson-service по gRPC.
+  rpc CheckCarAvailability(CheckCarAvailabilityRequest) returns (CheckCarAvailabilityResponse);
+}
+
+message Car {
+  int32 id = 1;
+  string brand = 2;
+  string model = 3;
+  string registration_number = 4;
+  // available или unavailable
+  string status = 5;
+  string created_at = 6;
+}
+
+message CreateCarRequest {
+  string brand = 1;
+  string model = 2;
+  string registration_number = 3;
+}
+
+message ListCarsRequest {}
+
+message ListCarsResponse {
+  repeated Car cars = 1;
+}
+
+message GetCarRequest {
+  int32 id = 1;
+}
+
+message UpdateCarRequest {
+  int32 id = 1;
+  string brand = 2;
+  string model = 3;
+  string registration_number = 4;
+}
+
+message UpdateCarStatusRequest {
+  int32 id = 1;
+  // available или unavailable
+  string status = 2;
+}
+
+message DeleteCarRequest {
+  int32 id = 1;
+}
+
+message DeleteCarResponse {}
+
+message CheckCarAvailabilityRequest {
+  int32 id = 1;
+}
+
+message CheckCarAvailabilityResponse {
+  bool available = 1;
+  string status = 2;
+}
