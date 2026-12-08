@@ -12,11 +12,13 @@ import (
 	"google.golang.org/grpc"
 
 	"driving-school/config"
+	"driving-school/internal/api/car_service_api"
 	"driving-school/internal/app"
-	"driving-school/internal/car"
 	"driving-school/internal/events"
 	"driving-school/internal/kafka"
 	carv1 "driving-school/internal/pb/car/v1"
+	"driving-school/internal/services/carService"
+	"driving-school/internal/storage/carstorage"
 )
 
 func main() {
@@ -37,15 +39,15 @@ func main() {
 	producer := kafka.NewProducer(cfg.KafkaBrokers)
 	defer producer.Close()
 
-	service := car.NewService(car.NewPGStorage(pool), producer)
+	service := carService.NewService(carstorage.NewPGStorage(pool), producer)
 
 	// Подписки на события занятий работают в отдельных горутинах.
 	// У каждой подписки своя группа потребителей, чтобы они не мешали друг другу.
-	go kafka.Consume(ctx, cfg.KafkaBrokers, "car-service-lesson-created", events.TopicLessonCreated, car.LogLessonCreated)
-	go kafka.Consume(ctx, cfg.KafkaBrokers, "car-service-lesson-cancelled", events.TopicLessonCancelled, car.LogLessonCancelled)
+	go kafka.Consume(ctx, cfg.KafkaBrokers, "car-service-lesson-created", events.TopicLessonCreated, carService.LogLessonCreated)
+	go kafka.Consume(ctx, cfg.KafkaBrokers, "car-service-lesson-cancelled", events.TopicLessonCancelled, carService.LogLessonCancelled)
 
 	server := grpc.NewServer()
-	carv1.RegisterCarServiceServer(server, car.NewHandler(service))
+	carv1.RegisterCarServiceServer(server, car_service_api.NewHandler(service))
 
 	if err := app.ServeGRPC(ctx, server, cfg.GRPCPort, "car-service"); err != nil {
 		app.Fatal("gRPC-сервер остановился с ошибкой", err)

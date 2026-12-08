@@ -15,13 +15,18 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 
 	"driving-school/config"
+	"driving-school/internal/api/lesson_service_api"
 	"driving-school/internal/app"
+	"driving-school/internal/clients/car_client"
+	"driving-school/internal/clients/user_client"
 	"driving-school/internal/events"
 	"driving-school/internal/kafka"
-	"driving-school/internal/lesson"
 	carv1 "driving-school/internal/pb/car/v1"
 	lessonv1 "driving-school/internal/pb/lesson/v1"
 	userv1 "driving-school/internal/pb/user/v1"
+	"driving-school/internal/services/lessonService"
+	"driving-school/internal/storage/lessonstorage"
+	"driving-school/internal/storage/redisstorage"
 )
 
 // scheduleTTL — сколько расписание хранится в кэше Redis.
@@ -65,11 +70,11 @@ func main() {
 	}
 	defer carConn.Close()
 
-	service := lesson.NewService(
-		lesson.NewPGStorage(pool),
-		lesson.NewUserClient(userv1.NewUserServiceClient(userConn)),
-		lesson.NewCarClient(carv1.NewCarServiceClient(carConn)),
-		lesson.NewRedisCache(redisClient, scheduleTTL),
+	service := lessonService.NewService(
+		lessonstorage.NewPGStorage(pool),
+		user_client.NewUserClient(userv1.NewUserServiceClient(userConn)),
+		car_client.NewCarClient(carv1.NewCarServiceClient(carConn)),
+		redisstorage.NewRedisCache(redisClient, scheduleTTL),
 		producer,
 	)
 
@@ -77,7 +82,7 @@ func main() {
 	go kafka.Consume(ctx, cfg.KafkaBrokers, "lesson-service", events.TopicCarUnavailable, service.HandleCarUnavailable)
 
 	server := grpc.NewServer()
-	lessonv1.RegisterLessonServiceServer(server, lesson.NewHandler(service))
+	lessonv1.RegisterLessonServiceServer(server, lesson_service_api.NewHandler(service))
 
 	if err := app.ServeGRPC(ctx, server, cfg.GRPCPort, "lesson-service"); err != nil {
 		app.Fatal("gRPC-сервер остановился с ошибкой", err)

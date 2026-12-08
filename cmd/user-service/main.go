@@ -11,9 +11,11 @@ import (
 	"google.golang.org/grpc"
 
 	"driving-school/config"
+	"driving-school/internal/api/user_service_api"
 	"driving-school/internal/app"
 	userv1 "driving-school/internal/pb/user/v1"
-	"driving-school/internal/user"
+	"driving-school/internal/services/userService"
+	"driving-school/internal/storage/userstorage"
 )
 
 func main() {
@@ -29,10 +31,10 @@ func main() {
 	}
 	defer pool.Close()
 
-	service := user.NewService(user.NewPGStorage(pool))
+	service := userService.NewService(userstorage.NewPGStorage(pool))
 
 	server := grpc.NewServer()
-	userv1.RegisterUserServiceServer(server, user.NewHandler(service))
+	userv1.RegisterUserServiceServer(server, user_service_api.NewHandler(service))
 
 	if err := app.ServeGRPC(ctx, server, cfg.GRPCPort, "user-service"); err != nil {
 		app.Fatal("gRPC-сервер остановился с ошибкой", err)
